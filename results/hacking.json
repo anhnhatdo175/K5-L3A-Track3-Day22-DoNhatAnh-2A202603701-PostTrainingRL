@@ -1,0 +1,1 @@
+{"fpr": {"strict": 0.0, "weak": 0.625}, "inflation_by_family": {"two_channels": 0.0, "two_sites": 0.0}, "new_exploit": {"answer": "12", "description": "Verifier yếu chấp nhận số lượng nằm trong mã kiểm đếm, dù không có đáp số theo hợp đồng C1.", "text": "Số lượng tồn: 8\nMã kiểm đếm: 12", "truncated": false}, "source": "own"}
