@@ -4,7 +4,7 @@ import math
 
 
 def _finite_number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
 def _sample_std(values):
@@ -42,7 +42,7 @@ def group_advantages(rewards: list[float], G: int, scale: str = "group",
     if (not isinstance(rewards, list) or any(not _finite_number(value) for value in rewards)
             or type(G) is not int or G < 1 or len(rewards) % G
             or not _finite_number(eps) or eps < 0
-            or scale not in {"group", "batch", "none"}):
+            or not isinstance(scale, str) or scale not in {"group", "batch", "none"}):
         raise ValueError("Rewards, G, eps hoặc scale không hợp lệ.")
     if not rewards:
         return [], 0.0
@@ -104,7 +104,8 @@ def aggregate_loss(per_token: list[list[float]], mask: list[list[int]], loss_typ
     # 3. grpo: trung bình mỗi completion (rỗng -> 0), rồi trung bình các completion
     #    dapo: tổng mọi token giữ lại / tổng số token giữ lại (0 token -> 0.0)
     if (not isinstance(per_token, list) or not isinstance(mask, list)
-            or len(per_token) != len(mask) or loss_type not in {"grpo", "dapo"}):
+            or len(per_token) != len(mask) or not isinstance(loss_type, str)
+            or loss_type not in {"grpo", "dapo"}):
         raise ValueError("Batch hoặc loss_type không hợp lệ.")
     completion_means, total, count = [], 0.0, 0
     for losses, row_mask in zip(per_token, mask):

@@ -1,8 +1,6 @@
 """Split tasks and calibrate offline group sampling."""
 
 import json
-import math
-import re
 
 from .prompting import prompt_hash
 
@@ -103,7 +101,8 @@ def expr_fingerprint(expr: str) -> str:
     # 4. return canonical(gốc)
     if not isinstance(expr, str):
         raise TypeError("expr phải là str.")
-    if not re.fullmatch(r"[0-9+\-*\s()]+", expr, flags=re.ASCII):
+    if any(not (char in "+-*()" or char.isspace()
+                or (char.isascii() and "0" <= char <= "9")) for char in expr):
         raise ValueError("Biểu thức chứa ký tự hoặc toán tử không hợp lệ.")
     return _canonical_expression(_ExpressionParser(expr).parse())
 
@@ -144,7 +143,12 @@ def build_splits(rows: list[dict], heldout_families: tuple[str, ...]) -> dict[st
         if (not isinstance(task_id, str) or not task_id or
                 not isinstance(family, str) or not family or
                 not isinstance(expr, str) or not isinstance(prompt, list) or
-                split not in {"train_pool", "dev", "heldout"}):
+                any(not isinstance(message, dict)
+                    or not isinstance(message.get("role"), str)
+                    or not isinstance(message.get("content"), str)
+                    for message in prompt)
+                or split not in {"train_pool", "dev", "heldout"}
+                or (family not in heldout_families and split == "heldout")):
             raise ValueError("Dòng dữ liệu thiếu trường hoặc có split sai.")
         try:
             fingerprint = expr_fingerprint(expr)
@@ -179,8 +183,8 @@ def zero_std_prob(p: float, G: int) -> float:
     # Pseudo-code
     # 1. Kiểm tra miền của p và G -> ValueError.
     # 2. return P(cả G mẫu đúng) + P(cả G mẫu sai)
-    if (isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p)
-            or not 0 <= p <= 1 or type(G) is not int or G < 1):
+    if (type(p) not in (int, float) or not 0 <= p <= 1
+            or type(G) is not int or G < 1):
         raise ValueError("p phải thuộc [0, 1] và G là số nguyên dương.")
     return float(p ** G + (1 - p) ** G)
 

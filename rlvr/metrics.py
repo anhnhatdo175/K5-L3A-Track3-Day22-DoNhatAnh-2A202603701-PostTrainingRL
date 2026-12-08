@@ -4,6 +4,10 @@ import math
 import random
 
 
+def _finite_number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
 def pass_at_k(n: int, c: int, k: int) -> float:
     """Trả ước lượng pass@k, xem slide 89–90.
 
@@ -52,7 +56,7 @@ def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[st
     if (not isinstance(a, dict) or not isinstance(b, dict) or not isinstance(families, dict)
             or not a or set(a) != set(b) or set(a) != set(families)
             or any(not isinstance(task_id, str) or not task_id for task_id in a)
-            or any(type(value) not in (int, float) or not math.isfinite(value)
+            or any(not _finite_number(value)
                    for value in list(a.values()) + list(b.values()))
             or any(not isinstance(family, str) or not family for family in families.values())
             or type(iters) is not int or iters < 1 or type(seed) is not int):

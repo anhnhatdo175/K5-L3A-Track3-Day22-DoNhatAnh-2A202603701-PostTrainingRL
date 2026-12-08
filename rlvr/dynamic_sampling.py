@@ -20,8 +20,10 @@ def is_signal_group(rewards: list[float], tol: float = 1e-6) -> bool:
     # 1. Kiểm tra rewards (list số thực hữu hạn, >= 2 phần tử, không bool) và tol -> ValueError.
     # 2. return max(rewards) - min(rewards) > tol
     if (not isinstance(rewards, list) or len(rewards) < 2
-            or any(type(value) not in (int, float) or not math.isfinite(value) for value in rewards)
-            or type(tol) not in (int, float) or not math.isfinite(tol) or tol < 0):
+            or any(type(value) not in (int, float)
+                   or (type(value) is float and not math.isfinite(value)) for value in rewards)
+            or type(tol) not in (int, float)
+            or (type(tol) is float and not math.isfinite(tol)) or tol < 0):
         raise ValueError("Rewards hoặc tol không hợp lệ.")
     return max(rewards) - min(rewards) > tol
 
@@ -44,7 +46,8 @@ class DynamicSampler:
         # 2. Lưu need, max_rounds, tol; rounds = 0; groups_generated = 0
         # 3. kept = [] (nhóm có tín hiệu), spare = [] (nhóm zero-std để bù)
         if (type(need) is not int or need < 1 or type(max_rounds) is not int or max_rounds < 1
-                or type(tol) not in (int, float) or not math.isfinite(tol) or tol < 0):
+                or type(tol) not in (int, float)
+                or (type(tol) is float and not math.isfinite(tol)) or tol < 0):
             raise ValueError("need, max_rounds hoặc tol không hợp lệ.")
         self.need = need
         self.max_rounds = max_rounds

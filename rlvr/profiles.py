@@ -30,7 +30,8 @@ def build_profile(name: str, out_dir: str, seed: int = 22) -> dict:
     # 3. Thêm output_dir, seed, fp16=False, bf16=False.
     # 4. Thêm bốn khóa riêng theo name (loss_type, epsilon, epsilon_high,
     #    mask_truncated_completions) theo những gì bạn hiểu về GRPO và DAPO.
-    if (name not in {"grpo", "dapo"} or not isinstance(out_dir, str) or not out_dir
+    if (not isinstance(name, str) or name not in {"grpo", "dapo"}
+            or not isinstance(out_dir, str) or not out_dir
             or type(seed) is not int or seed < 0):
         raise ValueError("Profile, output directory hoặc seed không hợp lệ.")
     fixture = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "cp3" / "profile_fields.json"
@@ -58,7 +59,7 @@ def reward_setup(name: str) -> tuple[list[str], list[float]]:
     # 1. Kiểm tra name -> ValueError.
     # 2. names = các callback reward của profile, theo thứ tự trong rlvr/rewards.py
     # 3. return names, [1.0] * len(names)
-    if name not in {"grpo", "dapo"}:
+    if not isinstance(name, str) or name not in {"grpo", "dapo"}:
         raise ValueError("Tên profile phải là grpo hoặc dapo.")
     names = ["correctness_reward", "format_reward"]
     if name == "dapo":
