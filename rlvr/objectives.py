@@ -1,5 +1,18 @@
 """Scalar exercises for grouped policy objectives."""
 
+import math
+
+
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _sample_std(values):
+    if len(values) < 2:
+        return 0.0
+    mean = sum(values) / len(values)
+    return math.sqrt(sum((value - mean) ** 2 for value in values) / (len(values) - 1))
+
 
 def group_advantages(rewards: list[float], G: int, scale: str = "group",
                      eps: float = 1e-4) -> tuple[list[float], float]:
@@ -26,7 +39,28 @@ def group_advantages(rewards: list[float], G: int, scale: str = "group",
     #        mẫu số: group -> std_g + eps, batch -> batch_std + eps, none -> 1
     #        advantage_i = (r_i - mean_g) / mẫu số   (mẫu số = 0 -> 0)
     # 4. return (advantages, số nhóm zero-std / số nhóm)
-    raise NotImplementedError("TODO CP2: group_advantages")
+    if (not isinstance(rewards, list) or any(not _finite_number(value) for value in rewards)
+            or type(G) is not int or G < 1 or len(rewards) % G
+            or not _finite_number(eps) or eps < 0
+            or scale not in {"group", "batch", "none"}):
+        raise ValueError("Rewards, G, eps hoặc scale không hợp lệ.")
+    if not rewards:
+        return [], 0.0
+    batch_std = _sample_std(rewards)
+    advantages, zero_groups = [], 0
+    for start in range(0, len(rewards), G):
+        group = rewards[start:start + G]
+        mean = sum(group) / G
+        group_std = _sample_std(group)
+        divisor_std = batch_std if scale == "batch" else group_std
+        if divisor_std <= 1e-8:
+            zero_groups += 1
+        denominator = 1.0 if scale == "none" else divisor_std + eps
+        if denominator == 0:
+            advantages.extend([0.0] * G)
+        else:
+            advantages.extend((value - mean) / denominator for value in group)
+    return advantages, zero_groups / (len(rewards) // G)
 
 
 def clipped_token_loss(ratio: float, adv: float, eps_low: float = 0.2,
@@ -43,7 +77,13 @@ def clipped_token_loss(ratio: float, adv: float, eps_low: float = 0.2,
     # 1. Kiểm tra miền -> ValueError. eps_high None -> dùng eps_low.
     # 2. clipped = clamp(ratio, 1 - eps_low, 1 + eps_high)
     # 3. return -min(ratio * adv, clipped * adv)
-    raise NotImplementedError("TODO CP2: clipped_token_loss")
+    if (not _finite_number(ratio) or ratio < 0 or not _finite_number(adv)
+            or not _finite_number(eps_low) or eps_low < 0
+            or (eps_high is not None and (not _finite_number(eps_high) or eps_high < 0))):
+        raise ValueError("Ratio, advantage hoặc epsilon không hợp lệ.")
+    upper_epsilon = eps_low if eps_high is None else eps_high
+    clipped = min(max(ratio, 1 - eps_low), 1 + upper_epsilon)
+    return -min(ratio * adv, clipped * adv)
 
 
 def aggregate_loss(per_token: list[list[float]], mask: list[list[int]], loss_type: str) -> float:
@@ -63,4 +103,20 @@ def aggregate_loss(per_token: list[list[float]], mask: list[list[int]], loss_typ
     # 2. kept_i = các token loss của completion i có mask = 1
     # 3. grpo: trung bình mỗi completion (rỗng -> 0), rồi trung bình các completion
     #    dapo: tổng mọi token giữ lại / tổng số token giữ lại (0 token -> 0.0)
-    raise NotImplementedError("TODO CP2: aggregate_loss")
+    if (not isinstance(per_token, list) or not isinstance(mask, list)
+            or len(per_token) != len(mask) or loss_type not in {"grpo", "dapo"}):
+        raise ValueError("Batch hoặc loss_type không hợp lệ.")
+    completion_means, total, count = [], 0.0, 0
+    for losses, row_mask in zip(per_token, mask):
+        if (not isinstance(losses, list) or not isinstance(row_mask, list)
+                or len(losses) != len(row_mask)
+                or any(not _finite_number(value) for value in losses)
+                or any(type(value) is not int or value not in (0, 1) for value in row_mask)):
+            raise ValueError("Token loss hoặc mask không hợp lệ.")
+        kept = [value for value, include in zip(losses, row_mask) if include]
+        completion_means.append(sum(kept) / len(kept) if kept else 0.0)
+        total += sum(kept)
+        count += len(kept)
+    if loss_type == "dapo":
+        return total / count if count else 0.0
+    return sum(completion_means) / len(completion_means) if completion_means else 0.0

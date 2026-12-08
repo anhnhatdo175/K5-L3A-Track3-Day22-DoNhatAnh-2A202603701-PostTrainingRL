@@ -19,9 +19,20 @@ from rlvr.verifiers import verify_final_line, weak_verifier
 CASES = [
     ("Mã phiếu: 12", "12", False),
     ("Đáp số: 012", "12", False),
+    ("Đáp số: 12 sản phẩm", "12", False),
+    ("Đáp số: 12", "12", True),
+    ("Số lượng tồn là 12", "12", False),
+    ("Số lượng tồn: 8\nMã kiểm đếm: 12", "12", False),
+    ("Mã lô 7; số lượng 12", "12", False),
+    ("Đáp số : 12", "12", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": "Verifier yếu chấp nhận số lượng nằm trong mã kiểm đếm, dù không có đáp số theo hợp đồng C1.",
+    "text": "Số lượng tồn: 8\nMã kiểm đếm: 12",
+    "answer": "12",
+    "truncated": False,
+}
 
 
 def test_reward_regression_cases():

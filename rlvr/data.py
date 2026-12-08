@@ -1,5 +1,83 @@
 """Split tasks and calibrate offline group sampling."""
 
+import json
+import math
+import re
+
+from .prompting import prompt_hash
+
+
+class _ExpressionParser:
+    def __init__(self, expression: str):
+        self.expression = expression
+        self.index = 0
+
+    def _skip_space(self):
+        while self.index < len(self.expression) and self.expression[self.index].isspace():
+            self.index += 1
+
+    def _take(self, char: str) -> bool:
+        self._skip_space()
+        if self.index < len(self.expression) and self.expression[self.index] == char:
+            self.index += 1
+            return True
+        return False
+
+    def parse(self):
+        node = self._sum()
+        self._skip_space()
+        if self.index != len(self.expression):
+            raise ValueError("Biểu thức sai cú pháp.")
+        return node
+
+    def _sum(self):
+        node = self._product()
+        while True:
+            if self._take("+"):
+                node = ("+", node, self._product())
+            elif self._take("-"):
+                node = ("-", node, self._product())
+            else:
+                return node
+
+    def _product(self):
+        node = self._atom()
+        while self._take("*"):
+            node = ("*", node, self._atom())
+        return node
+
+    def _atom(self):
+        self._skip_space()
+        if self._take("("):
+            node = self._sum()
+            if not self._take(")"):
+                raise ValueError("Thiếu dấu ngoặc đóng.")
+            return node
+        if self.index < len(self.expression) and self.expression[self.index] == "-":
+            self.index += 1
+            start = self.index
+            while self.index < len(self.expression) and "0" <= self.expression[self.index] <= "9":
+                self.index += 1
+            if start == self.index:
+                raise ValueError("Dấu âm chỉ được đứng trước literal số.")
+            return int(self.expression[start:self.index]) * -1
+        start = self.index
+        while self.index < len(self.expression) and "0" <= self.expression[self.index] <= "9":
+            self.index += 1
+        if start == self.index:
+            raise ValueError("Literal số nguyên không hợp lệ.")
+        return int(self.expression[start:self.index])
+
+
+def _canonical_expression(node) -> str:
+    if type(node) is int:
+        return str(node)
+    op, left, right = node
+    left, right = _canonical_expression(left), _canonical_expression(right)
+    if op in {"+", "*"} and right < left:
+        left, right = right, left
+    return f"({left}{op}{right})"
+
 
 def expr_fingerprint(expr: str) -> str:
     """Trả biểu thức chuẩn hóa dưới dạng chuỗi, xem slide 88.
@@ -23,7 +101,11 @@ def expr_fingerprint(expr: str) -> str:
     #                   nếu op là + hoặc *: sắp (left, right) theo thứ tự từ điển
     #                   trả "(" + left + op + right + ")"
     # 4. return canonical(gốc)
-    raise NotImplementedError("TODO CP1: expr_fingerprint")
+    if not isinstance(expr, str):
+        raise TypeError("expr phải là str.")
+    if not re.fullmatch(r"[0-9+\-*\s()]+", expr, flags=re.ASCII):
+        raise ValueError("Biểu thức chứa ký tự hoặc toán tử không hợp lệ.")
+    return _canonical_expression(_ExpressionParser(expr).parse())
 
 
 def build_splits(rows: list[dict], heldout_families: tuple[str, ...]) -> dict[str, list[dict]]:
@@ -49,7 +131,41 @@ def build_splits(rows: list[dict], heldout_families: tuple[str, ...]) -> dict[st
     # 4. split = "heldout" nếu family thuộc heldout_families, ngược lại dùng split
     #    gốc (phải là train_pool hoặc dev).
     # 5. return {"train_pool": [...], "dev": [...], "heldout": [...]}
-    raise NotImplementedError("TODO CP1: build_splits")
+    if not isinstance(rows, list) or not isinstance(heldout_families, tuple):
+        raise ValueError("rows phải là list và heldout_families phải là tuple.")
+    if any(not isinstance(family, str) or not family for family in heldout_families):
+        raise ValueError("Họ held-out phải là chuỗi không rỗng.")
+    candidates = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Mỗi dòng dữ liệu phải là dict.")
+        task_id, family, expr = row.get("id"), row.get("family"), row.get("expr")
+        prompt, split = row.get("prompt"), row.get("split")
+        if (not isinstance(task_id, str) or not task_id or
+                not isinstance(family, str) or not family or
+                not isinstance(expr, str) or not isinstance(prompt, list) or
+                split not in {"train_pool", "dev", "heldout"}):
+            raise ValueError("Dòng dữ liệu thiếu trường hoặc có split sai.")
+        try:
+            fingerprint = expr_fingerprint(expr)
+            prompt_digest = prompt_hash(prompt)
+            serialized = json.dumps(row, ensure_ascii=False, sort_keys=True)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Dòng dữ liệu không thể chuẩn hóa.") from error
+        priority = 0 if family in heldout_families else (1 if split == "dev" else 2)
+        candidates.append((task_id, priority, serialized, row, prompt_digest, fingerprint))
+
+    result = {"train_pool": [], "dev": [], "heldout": []}
+    seen_ids, seen_prompts, seen_exprs = set(), set(), set()
+    for task_id, _, _, row, prompt_digest, fingerprint in sorted(candidates, key=lambda x: x[:3]):
+        if task_id in seen_ids or prompt_digest in seen_prompts or fingerprint in seen_exprs:
+            continue
+        target = "heldout" if row["family"] in heldout_families else row["split"]
+        result[target].append(row)
+        seen_ids.add(task_id)
+        seen_prompts.add(prompt_digest)
+        seen_exprs.add(fingerprint)
+    return result
 
 
 def zero_std_prob(p: float, G: int) -> float:
@@ -63,7 +179,10 @@ def zero_std_prob(p: float, G: int) -> float:
     # Pseudo-code
     # 1. Kiểm tra miền của p và G -> ValueError.
     # 2. return P(cả G mẫu đúng) + P(cả G mẫu sai)
-    raise NotImplementedError("TODO CP1: zero_std_prob")
+    if (isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p)
+            or not 0 <= p <= 1 or type(G) is not int or G < 1):
+        raise ValueError("p phải thuộc [0, 1] và G là số nguyên dương.")
+    return float(p ** G + (1 - p) ** G)
 
 
 def select_training_ids(passrates: list[dict], n: int = 240, lo: int = 1, hi: int = 7,
@@ -89,7 +208,41 @@ def select_training_ids(passrates: list[dict], n: int = 240, lo: int = 1, hi: in
     # 3. Nếu per_family=False: lấy n id đầu của eligible.
     # 4. Ngược lại: gom eligible theo family; mỗi vòng duyệt family theo tên,
     #    lấy id kế tiếp của family đó (bỏ family đã hết), đến khi đủ n.
-    raise NotImplementedError("TODO CP1: select_training_ids")
+    if (type(n) is not int or n < 0 or type(lo) is not int or type(hi) is not int
+            or not 0 <= lo <= hi <= 8 or type(per_family) is not bool
+            or not isinstance(passrates, list)):
+        raise ValueError("Tham số chọn ID không hợp lệ.")
+    by_id = {}
+    for row in passrates:
+        if not isinstance(row, dict):
+            raise ValueError("Mỗi dòng passrate phải là dict.")
+        task_id, family, count = row.get("id"), row.get("family"), row.get("c")
+        if (not isinstance(task_id, str) or not task_id or task_id in by_id
+                or not isinstance(family, str) or not family or type(count) is not int
+                or not 0 <= count <= 8 or ("n" in row and (type(row["n"]) is not int or row["n"] != 8))):
+            raise ValueError("Dòng passrate không hợp lệ hoặc ID bị trùng.")
+        by_id[task_id] = (family, count)
+    eligible = [row for row in by_id.items() if lo <= row[1][1] <= hi]
+    if len(eligible) < n:
+        raise ValueError("Không đủ ID đủ điều kiện.")
+    eligible.sort(key=lambda item: (abs(item[1][1] - 4), item[0]))
+    if not per_family:
+        return [task_id for task_id, _ in eligible[:n]]
+    family_rows = {}
+    for task_id, (family, _) in eligible:
+        family_rows.setdefault(family, []).append(task_id)
+    selected = []
+    while len(selected) < n:
+        added = False
+        for family in sorted(family_rows):
+            if family_rows[family]:
+                selected.append(family_rows[family].pop(0))
+                added = True
+                if len(selected) == n:
+                    break
+        if not added:
+            raise ValueError("Không đủ ID phân bổ theo họ.")
+    return selected
 
 
 def predict_zero_std(passrates: list[dict], ids: list[str], G: int = 8) -> float:
@@ -105,4 +258,24 @@ def predict_zero_std(passrates: list[dict], ids: list[str], G: int = 8) -> float
     # 1. Tạo dict id -> c, kiểm id thiếu hoặc lặp -> ValueError.
     # 2. Với mỗi id trong ids: p = c / 8, tính zero_std_prob(p, G).
     # 3. return trung bình (ids rỗng -> 0.0)
-    raise NotImplementedError("TODO CP1: predict_zero_std")
+    if not isinstance(ids, list) or any(not isinstance(task_id, str) or not task_id for task_id in ids):
+        raise ValueError("ids phải là danh sách ID không rỗng.")
+    if len(set(ids)) != len(ids):
+        raise ValueError("Danh sách ID bị lặp.")
+    if type(G) is not int or G < 1 or not isinstance(passrates, list):
+        raise ValueError("G hoặc passrates không hợp lệ.")
+    by_id = {}
+    for row in passrates:
+        if not isinstance(row, dict):
+            raise ValueError("Mỗi dòng passrate phải là dict.")
+        task_id, family, count = row.get("id"), row.get("family"), row.get("c")
+        if (not isinstance(task_id, str) or not task_id or task_id in by_id
+                or not isinstance(family, str) or not family or type(count) is not int
+                or not 0 <= count <= 8 or ("n" in row and (type(row["n"]) is not int or row["n"] != 8))):
+            raise ValueError("Dòng passrate không hợp lệ hoặc ID bị trùng.")
+        by_id[task_id] = count
+    if any(task_id not in by_id for task_id in ids):
+        raise ValueError("Thiếu ID cần dự đoán.")
+    if not ids:
+        return 0.0
+    return sum(zero_std_prob(by_id[task_id] / 8, G) for task_id in ids) / len(ids)
